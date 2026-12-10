@@ -1,56 +1,94 @@
-# Chef Personal IA
+# Casa y Sazón — Chef Personal IA
 
-Agente de cocina en español construido con Agno, Gemini, una base vectorial
-LanceDB y AgentOS, conectado al frontend open source `agent-ui`.
+Aplicación full-stack en español con Agno 3.3.2, Gemini, AgentOS, PostgreSQL
+de Supabase y búsqueda vectorial híbrida con PgVector. Incluye registro e
+inicio de sesión, sesiones privadas, chat en streaming y carga de recetarios PDF.
 
 ## Requisitos
 
 - Python 3.10 o posterior.
-- Node.js y npm para ejecutar `agent-ui`.
+- Node.js 20.19+ o 22.12+ y npm.
+- Un proyecto Supabase con acceso a PostgreSQL y la extensión `vector`.
 - Una clave de Google AI Studio para Gemini.
 
-## Backend
+## Configuración
 
-Desde la carpeta del proyecto, activa el entorno virtual existente (o créalo
-primero si aún no existe), instala las dependencias y configura la clave:
+Instala las dependencias del backend en el entorno virtual:
 
 ```powershell
-python -m venv venv
+if (-not (Test-Path .\venv)) { py -m venv venv }
 .\venv\Scripts\Activate.ps1
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 python -m pip install -r requirements.txt
 ```
 
-Edita `.env` y sustituye `TU_API_KEY_AQUI` por una clave válida de Google AI
-Studio. Al iniciar, el backend indexa los documentos de `docs/` en
-`tmp/lancedb` y levanta AgentOS en `http://localhost:7777`.
+Completa `.env` con una clave de Google AI Studio y la URL de conexión de tu
+proyecto Supabase:
+
+```dotenv
+GOOGLE_API_KEY="tu-clave-de-google-ai-studio"
+SUPABASE_DB_URL="postgresql+psycopg://postgres.[ID]:[PASSWORD]@aws-0-[REGION].pooler.supabase.com:5432/postgres?sslmode=require"
+APP_SECRET_KEY="una-clave-aleatoria-larga-de-al-menos-32-caracteres"
+```
+
+Genera un secreto para `APP_SECRET_KEY` sin compartirlo:
 
 ```powershell
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Usa el host y la contraseña de conexión de tu proyecto Supabase. Si la
+contraseña contiene caracteres reservados en una URL, codifícala para URL.
+Activa `vector` desde **Supabase → Database → Extensions** o ejecuta en SQL
+Editor:
+
+```sql
+create extension if not exists vector;
+```
+
+La autenticación es propia de FastAPI: los usuarios y el catálogo de PDFs se
+guardan en PostgreSQL; las contraseñas se almacenan con PBKDF2 y las sesiones
+de AgentOS usan `user_id`. Los tokens firmados duran siete días. Los recetarios
+de `docs/` son compartidos; los PDFs subidos se indexan con el alcance del
+usuario autenticado.
+
+## Ejecutar el backend
+
+Desde la raíz del proyecto:
+
+```powershell
+.\venv\Scripts\Activate.ps1
 python agente.py
 ```
 
-La carga de documentos necesita una clave válida porque Gemini genera los
-embeddings. El directorio `tmp/` se crea automáticamente y no se versiona.
+El backend escucha en `http://localhost:7777`. La documentación Swagger está
+en [`http://localhost:7777/docs`](http://localhost:7777/docs). Al iniciar,
+AgentOS prepara sus tablas, se asegura el esquema de autenticación y se indexan
+los PDFs existentes en `docs/` en la tabla PgVector `documentos_recetas`.
 
-## Frontend open source `agent-ui`
+## Ejecutar el frontend
 
-El frontend ya está incluido en `agent-ui/`. En otra terminal:
+En otra terminal:
 
 ```powershell
-cd agent-ui
+cd frontend
 npm install
+Copy-Item .env.example .env
 npm run dev
 ```
 
-Abre `http://localhost:3000`. El endpoint de AgentOS predeterminado del
-frontend es `http://localhost:7777`. Para generar otro frontend desde cero:
+Abre [`http://localhost:5173`](http://localhost:5173). El frontend usa
+`VITE_API_URL=http://localhost:7777` por defecto. El backend permite CORS desde
+`http://localhost:5173` y `http://localhost:3000`.
 
-```powershell
-npx create-agent-ui@latest
-```
+## API principal
 
-Entra en la carpeta creada por el generador y ejecuta:
+- `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`
+- AgentOS: `/agents` y `/sessions` para ejecución e historial de conversaciones
+- `POST /api/documents/upload` y `GET /api/documents`
+- `GET /api/health`
 
-```powershell
-npm install
-npm run dev
-```
+Las rutas de AgentOS requieren el token Bearer emitido por el backend. El
+middleware liga cada operación de sesiones y ejecuciones al `user_id` del token.
+Los uploads aceptan PDF de hasta 25 MB; el archivo se valida, indexa y elimina
+del almacenamiento temporal.
