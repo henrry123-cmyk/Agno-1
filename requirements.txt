@@ -1,0 +1,10 @@
+agno==3.3.2
+google-genai
+lancedb
+tantivy
+pypdf
+duckduckgo-search
+fastapi
+uvicorn
+python-dotenv
+fpdf
